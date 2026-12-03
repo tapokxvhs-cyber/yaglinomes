@@ -37,6 +37,8 @@ def fetch(url, params, body, headers, timeout):
             except (ValueError, OSError):
                 payload = None
             response_format = "JSON" if isinstance(payload, dict) else "ответ без JSON-объекта"
+            if error.headers.get("cf-mitigated") == "challenge":
+                response_format = "Cloudflare требует проверку"
             if not isinstance(payload, dict):
                 payload = {}
             parameters = payload.get("parameters")
@@ -47,7 +49,7 @@ def fetch(url, params, body, headers, timeout):
                 retry = int(retry)
             except (ValueError, TypeError):
                 retry = 0
-            code = payload.get("code") or payload.get("description", "")
+            code = payload.get("code") or payload.get("description") or payload.get("message", "")
             raise ApiError(error.code, code if isinstance(code, str) else "", retry,
                            response_format=response_format) from None
     except (URLError, OSError, ValueError):

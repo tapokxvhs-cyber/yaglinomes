@@ -34,14 +34,39 @@ def describe_market_error(error):
 class Portals:
     def __init__(self, token, rate):
         self.headers = {"Authorization": f"partners {token}"}
+        self.key_looks_complete = not any(character.isspace() for character in token) and not any(
+            marker in token for marker in ("…", "...", "*"))
         self.interval = 1.05 / rate
         self.next_request = 0
+        self.rate_lock = asyncio.Lock()
 
-    async def get(self, path, **params):
-        await asyncio.sleep(max(0, self.next_request - time.monotonic()))
-        self.next_request = time.monotonic() + self.interval
+    async def get(self, path, *, authenticated=True, **params):
+        async with self.rate_lock:
+            await asyncio.sleep(max(0, self.next_request - time.monotonic()))
+            self.next_request = time.monotonic() + self.interval
         return await request("https://portal-market.com/partners" + path,
-                             params=params, headers=self.headers)
+                             params=params, headers=self.headers if authenticated else None)
+
+    async def diagnostics(self):
+        feed = "/market/actions/after"
+        checks = (
+            ("Поиск", "/nfts/search", {"limit": 1}),
+            ("Лента", feed, {"after": now_cursor()}),
+            ("Запрос бота", feed, feed_parameters(now_cursor())),
+            ("Контроль без ключа", feed, {"after": now_cursor(), "authenticated": False}),
+        )
+        lines = ["Проверка Portals из Bothost"]
+        if not self.key_looks_complete:
+            lines.append("Проверьте PORTALS_API_KEY: в значении есть пробелы или символы маскировки.")
+        for label, path, params in checks:
+            try:
+                await self.get(path, **params)
+            except ApiError as error:
+                status = describe_market_error(error)
+            else:
+                status = "HTTP 200"
+            lines.append(f"{label}: {status}")
+        return "\n".join(lines)
 
     async def cheapest(self, collection, backdrop=None):
         params = dict(collection_id=collection, status="listed",
@@ -115,10 +140,13 @@ def now_cursor():
     return datetime.now(timezone.utc).isoformat()
 
 
+def feed_parameters(after):
+    return {"after": after, "action_types": "listing,price_update", "limit": 100}
+
+
 async def market_page(portals, after, black_names):
     try:
-        page = await portals.get("/market/actions/after", after=after,
-                                 action_types="listing,price_update", limit=100)
+        page = await portals.get("/market/actions/after", **feed_parameters(after))
     except ApiError as error:
         if error.code == "MARKET_CURSOR_EXPIRED":
             return now_cursor(), [], False, True

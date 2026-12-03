@@ -70,11 +70,13 @@ def configuration():
 
 
 class Bot:
-    def __init__(self, telegram, db, price, support):
+    def __init__(self, telegram, db, price, support, portals):
         self.tg = telegram
         self.db = db
         self.price = price
         self.support = support
+        self.portals = portals
+        self.portals_check_task = None
 
     def current_price(self):
         return int(self.db.get("price") or self.price)
@@ -161,6 +163,12 @@ class Bot:
         self.db.refunded(payment["user_id"], charge)
         await self.tg.send(admin_id, "Возврат учтён.")
 
+    async def send_portals_check(self, user_id):
+        try:
+            await self.tg.send(user_id, await self.portals.diagnostics())
+        except ApiError as error:
+            LOG.warning("Telegram, результат проверки Portals: %s", error)
+
     async def admin(self, user_id, command, argument):
         if user_id not in self.db.admins:
             await self.tg.send(user_id, "Команда доступна администратору.")
@@ -179,8 +187,14 @@ class Bot:
                 "/revoke ID — заблокировать доступ\n"
                 "/restore ID — вернуть обычный доступ по оплате\n"
                 "/refund ID_ПЛАТЕЖА — вернуть Stars\n"
+                "/portalscheck — проверить подключение к Portals\n"
                 "/reply ID текст — ответить на обращение",
             )
+        elif command == "/portalscheck":
+            if self.portals_check_task and not self.portals_check_task.done():
+                await self.tg.send(user_id, "Проверка уже выполняется.")
+                return
+            self.portals_check_task = asyncio.create_task(self.send_portals_check(user_id))
         elif command == "/price":
             if not re.fullmatch(r"[0-9]{3}", argument) or not 200 <= int(argument) <= 300:
                 await self.tg.send(user_id, "Формат: /price 250. Диапазон 200–300 ⭐.")
@@ -280,7 +294,8 @@ class Bot:
             await self.tg.send(user_id, TERMS)
         elif command == "/paysupport":
             await self.contact(user_id, argument)
-        elif command in ("/admin", "/price", "/grant", "/revoke", "/restore", "/refund", "/reply"):
+        elif command in ("/admin", "/price", "/grant", "/revoke", "/restore", "/refund",
+                         "/reply", "/portalscheck"):
             await self.admin(user_id, command, argument)
 
     async def run(self):
@@ -357,6 +372,7 @@ async def deliver(tg, db):
 async def main():
     token, key, admins, support, backdrops, price, poll, rate, path, database_url = configuration()
     tg = Telegram(token)
+    portals = Portals(key, rate)
     db = Storage(path, admins, database_url)
     try:
         try:
@@ -367,8 +383,8 @@ async def main():
             raise
         LOG.info("Бот запущен")
         async with asyncio.TaskGroup() as group:
-            group.create_task(Bot(tg, db, price, support).run())
-            group.create_task(watch(Portals(key, rate), db, poll, backdrops))
+            group.create_task(Bot(tg, db, price, support, portals).run())
+            group.create_task(watch(portals, db, poll, backdrops))
             group.create_task(deliver(tg, db))
     finally:
         db.db.close()
