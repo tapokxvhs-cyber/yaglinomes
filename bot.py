@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import time
 
-from market import Portals, market_page, now_cursor
+from market import Portals, describe_market_error, market_page, now_cursor
 from storage import Storage
 from transport import ApiError, Telegram
 
@@ -317,7 +317,7 @@ async def watch(portals, db, poll, backdrops):
         try:
             next_cursor, deals, more, reset = await market_page(portals, after, backdrops)
         except (ApiError, KeyError, TypeError, ValueError) as error:
-            status = str(error) if isinstance(error, ApiError) else "неожиданный формат ответа"
+            status = describe_market_error(error)
             LOG.warning("Portals: %s", status)
             db.set("market_status", f"ошибка ({status}), повтор запроса")
             delay = error.retry_after if isinstance(error, ApiError) else 0

@@ -6,10 +6,11 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 
 class ApiError(Exception):
-    def __init__(self, status, code="", retry_after=0):
+    def __init__(self, status, code="", retry_after=0, response_format=None):
         self.status = status
         self.code = code
         self.retry_after = retry_after
+        self.response_format = response_format
         super().__init__(f"HTTP {status}")
 
 
@@ -34,15 +35,21 @@ def fetch(url, params, body, headers, timeout):
             try:
                 payload = json.load(error)
             except (ValueError, OSError):
+                payload = None
+            response_format = "JSON" if isinstance(payload, dict) else "ответ без JSON-объекта"
+            if not isinstance(payload, dict):
                 payload = {}
-            retry = (payload.get("parameters", {}).get("retry_after")
+            parameters = payload.get("parameters")
+            retry = ((parameters.get("retry_after") if isinstance(parameters, dict) else None)
                      or error.headers.get("Retry-After")
                      or error.headers.get("X-RateLimit-Reset") or 0)
             try:
                 retry = int(retry)
             except (ValueError, TypeError):
                 retry = 0
-            raise ApiError(error.code, payload.get("code") or payload.get("description", ""), retry) from None
+            code = payload.get("code") or payload.get("description", "")
+            raise ApiError(error.code, code if isinstance(code, str) else "", retry,
+                           response_format=response_format) from None
     except (URLError, OSError, ValueError):
         raise ApiError(0) from None
 

@@ -8,6 +8,29 @@ import time
 from transport import ApiError, request
 
 
+PORTALS_ERRORS = {
+    "PARTNER_INVALID_KEY",
+    "PARTNER_KEY_DISABLED",
+    "PARTNER_USER_BANNED",
+    "PARTNER_SUBSCRIPTION_REQUIRED",
+    "PARTNER_SUBSCRIPTION_EXPIRED",
+    "RATE_LIMITED",
+    "MARKET_FEED_UNAVAILABLE",
+}
+
+
+def describe_market_error(error):
+    if not isinstance(error, ApiError):
+        return "неожиданный формат ответа"
+    if error.code in PORTALS_ERRORS:
+        return f"{error} · {error.code}"
+    if error.status in (401, 403):
+        detail = ("JSON без известного кода Portals" if error.response_format == "JSON"
+                  else error.response_format or "код Portals не получен")
+        return f"{error} · {detail}"
+    return str(error)
+
+
 class Portals:
     def __init__(self, token, rate):
         self.headers = {"Authorization": f"partners {token}"}
